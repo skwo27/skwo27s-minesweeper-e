@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "통합 문서1 - nunexcel",
+  title: "통합 문서1 - Office",
   description: "스프레드시트의 셀을 열고 숫자를 단서로 지뢰를 찾아보세요.",
 };
 

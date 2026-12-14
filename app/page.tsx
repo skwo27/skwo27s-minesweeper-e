@@ -81,7 +81,7 @@ export default function Page() {
     catch { queueMicrotask(() => setMessage("브라우저에 저장할 수 없습니다.")); }
   }, [book, auto, loaded]);
 
-  useEffect(() => { document.title = title + " - nunexcel"; }, [title]);
+  useEffect(() => { document.title = title + " - Office"; }, [title]);
   useEffect(() => {
     if (!message) return;
     const timer = setTimeout(() => setMessage(""), 3000);
@@ -235,7 +235,7 @@ export default function Page() {
       <button className="quick" title="저장 (Ctrl+S)" onClick={manualSave}><Icon name="save" size={20}/></button>
       <div className="history"><button disabled><Icon name="undo"/>{drop}</button><button disabled><Icon name="redo"/>{drop}</button>
         <button onClick={() => open("file")} title="빠른 실행 도구 모음">{drop}</button></div>
-      <button className="title" onClick={() => open("title")}><span>{title} - nunexcel</span>{drop}</button>
+      <button className="title" onClick={() => open("title")}><span>{title} - Office</span>{drop}</button>
       <label className="search"><Icon name="find" size={19}/>
         <input ref={search} placeholder="검색" aria-label="셀 주소 검색" onFocus={e => e.target.placeholder="셀 주소 검색 (예: B5)"}
           onBlur={e => {e.target.placeholder="검색";e.target.value="";}}
