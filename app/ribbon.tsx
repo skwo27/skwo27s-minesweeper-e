@@ -125,7 +125,7 @@ export function HomeRibbon({ style, format, find, copy, insert, remove, zoom }: 
 type Command = [IconName, string, string?];
 const tabs: Record<string, Command[]> = {
   삽입: [["insert","시트 삽입","new"],["table","피벗 테이블"],["grid","표"],["apps","그림"],["chart","추천 차트"],["comment","메모","note"]],
-  그리기: [["clear","지우개"],["brush","펜"],["paint","형광펜"],["styles","잉크를 도형으로"]],
+  그리기: [["clear","지우개"],["brush","펜"],["paint","형광펜","highlight"],["styles","잉크를 도형으로"]],
   "페이지 레이아웃": [["styles","테마"],["paint","색"],["font","글꼴"],["layout","여백"],["preview","방향"],["format","크기"],["grid","눈금선","lines"]],
   수식: [["find","함수 삽입"],["money","재무"],["clock","날짜 및 시간"],["table","이름 관리자"],["check","오류 검사"],["format","수식 입력줄","formula"]],
   데이터: [["table","데이터 가져오기"],["grid","표/범위에서"],["redo","모두 새로 고침"],["sort","정렬"],["sort","필터"],["chart","데이터 분석"]],

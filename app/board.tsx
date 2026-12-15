@@ -1,5 +1,6 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { address, cellAt, columnLabel, COLS, MAX_ROWS, ROWS, STRIDE, valueAt, type Sheet } from "./game";
+import { burstConfetti } from "./confetti";
 import { useGridWindow, type Position } from "./grid-window";
 import { Icon } from "./icons";
 import type { TextStyle } from "./ribbon";
@@ -13,7 +14,7 @@ export function display(sheet: Sheet, i: number) {
   return cell === "open" && value > 0 ? String(value) : "";
 }
 
-export type BoardHandle = { focusCell: (n: number) => void };
+export type BoardHandle = { focusCell: (n: number) => void; previewColors: () => void };
 export type Scratch = { selected: number; cells: Record<number, string> };
 
 export function Board({ sheet, scratch, lines, view, style, select, edit, move, ref, sheetId, positions }: {
@@ -28,9 +29,24 @@ export function Board({ sheet, scratch, lines, view, style, select, edit, move, 
   const hidden = scratch !== null;
   useEffect(() => () => clearTimeout(press.current), [hidden]);
   const current = scratch?.selected ?? sheet.selected;
-  const celebrating = !hidden && sheet.status === "won";
+  const [preview, setPreview] = useState(false);
+  const celebrating = !hidden && (sheet.status === "won" || preview);
   const stride = sheet.endless ? STRIDE : COLS;
   const { area, element, jump } = useGridWindow(!!sheet.endless, sheet.zoom, current, sheetId, positions);
+  useEffect(() => {
+    if (!preview) return;
+    const stopConfetti = burstConfetti();
+    const dismiss = () => setPreview(false);
+    const timer = window.setTimeout(dismiss, 5000);
+    window.addEventListener("keydown", dismiss);
+    window.addEventListener("pointerdown", dismiss);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("keydown", dismiss);
+      window.removeEventListener("pointerdown", dismiss);
+      stopConfetti?.();
+    };
+  }, [preview]);
   useLayoutEffect(() => {
     if (!celebrating) return;
     const cells = Array.from(element.current!.querySelectorAll<HTMLElement>(".cell"), cell => ({
@@ -59,7 +75,7 @@ export function Board({ sheet, scratch, lines, view, style, select, edit, move, 
       reduced.removeEventListener("change", syncMotion);
       for (const {cell} of cells) cell.style.removeProperty("--victory-hue");
     };
-  }, [celebrating, element]);
+  }, [celebrating, element, area]);
   const pendingFocus = useRef<string | null>(null);
   useLayoutEffect(() => {
     // A distant cell only exists after the virtual grid renders its new window.
@@ -82,7 +98,10 @@ export function Board({ sheet, scratch, lines, view, style, select, edit, move, 
       jump.current(n);
     }
   }
-  useImperativeHandle(ref, () => ({ focusCell }));
+  useImperativeHandle(ref, () => ({
+    focusCell,
+    previewColors: () => { if (!hidden) setPreview(true); },
+  }));
   function navigateInput(event: KeyboardEvent<HTMLInputElement>, n: number) {
     if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     const step = event.shiftKey ? -1 : 1;

@@ -248,6 +248,7 @@ export default function Page() {
   function action(key: string) {
     switch (key) {
       case "new": return addSheet();
+      case "highlight": return board.current?.previewColors();
       case "find": return search.current?.focus();
       case "lines": return setLines(!lines);
       case "formula": return setFormula(!formula);
