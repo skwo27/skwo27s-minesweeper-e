@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { address, COLS, DEFAULT_DENSITY, indexOfCell, mineCount, newSheet, play, restoreSnapshot, stepHistory, STRIDE, type Sheet } from "./game";
 import { decodeProgress, MAX_LINK_LENGTH, SHARE_PREFIX } from "./share";
 import { SharePanel } from "./share-panel";
-import { Board, display, type BoardHandle } from "./board";
+import { Board, display, type BoardHandle, type Scratch } from "./board";
 import type { Position } from "./grid-window";
 import { NewSheetOptions } from "./new-sheet";
 import { Icon } from "./icons";
@@ -35,7 +35,9 @@ export default function Page() {
   const [book, setBook] = useState(initialBook);
   const [loaded, setLoaded] = useState(false);
   const [auto, setAuto] = useState(true);
-  const [hidden, setHidden] = useState(false);
+  // Keep temporary text and selection out of the saved workbook and shared games.
+  const [scratch, setScratch] = useState<Scratch | null>(null);
+  const hidden = scratch !== null;
   const [tab, setTab] = useState("홈");
   const [collapsed, setCollapsed] = useState(false);
   const [formula, setFormula] = useState(true);
@@ -56,10 +58,11 @@ export default function Page() {
   const sheet = sheets[active];
   const target = sheets[targetIndex];
   const canDelete = sheets.length > 1;
-  const value = hidden ? "" : display(sheet,sheet.selected);
+  const selected = scratch?.selected ?? sheet.selected;
+  const value = scratch ? scratch.cells[selected] ?? "" : display(sheet,selected);
   const flags = sheet.endless?.flags ?? sheet.cells.filter(c => c === "flag").length;
   const stride = sheet.endless ? STRIDE : COLS;
-  const selectedAddress = address(sheet.selected, stride);
+  const selectedAddress = address(selected, stride);
   const seconds = sheet.seconds;
   const over = sheet.status === "won" || sheet.status === "lost";
   const canUndo = !hidden && !!sheet.history?.cursor;
@@ -95,7 +98,7 @@ export default function Page() {
   const importSheet = useCallback((shared: Sheet) => {
     setBook(b => appendSheet(b, shared));
     setPanel("");
-    setHidden(false);
+    setScratch(null);
     setMessage("공유받은 게임을 새 시트에서 열었습니다.");
   }, []);
 
@@ -166,6 +169,13 @@ export default function Page() {
   function update(patch: Partial<Sheet>) {
     setBook(b => ({...b, sheets:b.sheets.map((s,i) => i === b.active ? {...s,...patch} : s)}));
   }
+  function selectCell(n: number) {
+    if (scratch) setScratch(s => s && { ...s, selected:n });
+    else update({selected:n});
+  }
+  function editCell(n: number, text: string) {
+    setScratch(s => s && { ...s, cells:{...s.cells, [n]:text} });
+  }
   function changeHistory(direction: "undo" | "redo") {
     if (direction === "undo" ? !canUndo : !canRedo) return;
     const next = stepHistory(sheet, direction);
@@ -175,7 +185,7 @@ export default function Page() {
   function switchTo(index: number) {
     setBook(b => ({...b, active:index}));
     setPanel("");
-    setHidden(false);
+    setScratch(null);
   }
   function addSheet() {
     startSheet(DEFAULT_DENSITY, false);
@@ -184,7 +194,7 @@ export default function Page() {
     const fresh = newSheet(0, density, infinite);
     setBook(b => appendSheet(b, fresh));
     setPanel("");
-    setHidden(false);
+    setScratch(null);
   }
   function manualSave() {
     try { save(book,auto); setMessage("이 브라우저에 저장됨"); }
@@ -194,6 +204,7 @@ export default function Page() {
   function zoom(n: number) { update({zoom: Math.max(50,Math.min(200,n))}); }
   function deleteSheet() {
     if (!canDelete || !target) return;
+    if (targetIndex === active) setScratch(null);
     positions.current.delete(target.id);
     setBook(b => {
       const remaining = b.sheets.filter(s => s.id !== target.id);
@@ -214,7 +225,7 @@ export default function Page() {
   function go(text: string) {
     const index = indexOfCell(text, stride);
     if (index < 0) { setMessage(sheet.endless ? "올바른 셀 주소를 입력하세요." : "A1부터 T24까지의 셀 주소를 입력하세요."); return; }
-    update({selected:index});
+    selectCell(index);
     board.current?.focusCell(index);
   }
   async function copy(text: string) {
@@ -238,18 +249,24 @@ export default function Page() {
 
   useEffect(() => {
     function shortcuts(e: KeyboardEvent) {
-      if (dialog.current?.open) return;
+      if (dialog.current?.open || e.isComposing) return;
       const key = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === "z" || key === "y")) {
-        if (e.isComposing || (e.target instanceof HTMLElement &&
-          (e.target.matches("input, textarea, select") || e.target.isContentEditable))) return;
+        if (e.target instanceof HTMLElement &&
+          (e.target.matches("input, textarea, select") || e.target.isContentEditable)) return;
         e.preventDefault();
         changeHistory(key === "y" || e.shiftKey ? "redo" : "undo");
         return;
       }
       if (e.key === "Escape") {
-        if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
-        else setHidden(h => !h);
+        if (e.repeat) return;
+        if (e.target instanceof HTMLInputElement && !e.target.matches(".cell, .expression input")) {
+          e.target.blur();
+          return;
+        }
+        e.preventDefault();
+        setScratch(hidden ? null : {selected:sheet.selected, cells:{}});
+        requestAnimationFrame(() => board.current?.focusCell(sheet.selected));
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); manualSave(); }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.focus(); }
@@ -332,13 +349,19 @@ export default function Page() {
       </label>
       <span className="grip">⋮</span>
       <div className="fx"><Icon name="close" size={21}/><Icon name="check" size={19}/><i>fx</i>{drop}</div>
-      <div className="expression"><span>{value}</span><button title="수식 입력줄 확장" onClick={() => setExpanded(!expanded)}>{drop}</button></div>
+      <div className="expression">
+        {scratch ? <input aria-label="수식 입력줄" autoComplete="off" spellCheck={false} value={value}
+          onChange={e => editCell(selected,e.target.value)}
+          onKeyDown={e => {if (e.key==="Enter" && !e.nativeEvent.isComposing) board.current?.focusCell(selected);}}/>
+          : <span>{value}</span>}
+        <button title="수식 입력줄 확장" onClick={() => setExpanded(!expanded)}>{drop}</button>
+      </div>
     </section>}
 
     <div className="viewport" key={sheet.id} ref={viewport} onScroll={e => { if (bar.current) bar.current.scrollLeft=e.currentTarget.scrollLeft; }}>
-      <Board ref={board} sheetId={sheet.id} positions={positions} sheet={sheet} style={style} hidden={hidden} lines={lines} view={view}
-        select={selected => update({selected})}
-        move={(n,flag) => update(hidden ? {selected:n} : play(sheet,n,flag))}/>
+      <Board ref={board} sheetId={sheet.id} positions={positions} sheet={sheet} style={style} scratch={scratch} lines={lines} view={view}
+        select={selectCell} edit={editCell}
+        move={(n,flag) => update(play(sheet,n,flag))}/>
     </div>
     <div className="sheets">
       <button title="이전 시트" disabled={!active} onClick={() => switchTo(active-1)}><Icon name="left" size={15}/></button>
@@ -410,7 +433,8 @@ export default function Page() {
             `지뢰 ${mineCount(sheet.density)}개를 피해 안전한 셀을 모두 여세요. 첫 클릭과 그 주변은 안전합니다.`} 숫자는 주변 8칸에 있는 지뢰 개수입니다.</p>
           <p>클릭 또는 Enter로 열기<br/>우클릭, 길게 누르기 또는 F로 깃발 표시<br/>깃발 수가 맞으면 숫자를 눌러 주변 열기</p>
           <p>Ctrl+Z로 셀 열기와 깃발 표시를 취소하고 Ctrl+Y 또는 Ctrl+Shift+Z로 다시 실행합니다. 시트마다 최근 100단계까지 기록합니다.</p>
-          <p>도움말 → 새 시트에서 모드와 난이도를 선택하세요. +는 중급 일반 시트를 바로 만듭니다. 시트 탭으로 게임을 전환하고 Esc로 내용을 숨기거나 다시 표시합니다.</p>
+          <p>도움말 → 새 시트에서 모드와 난이도를 선택하세요. +는 중급 일반 시트를 바로 만듭니다. 시트 탭으로 게임을 전환합니다.</p>
+          <p>Esc로 게임을 숨기면 셀과 수식 입력줄에 임시로 글을 쓸 수 있습니다. 입력한 내용은 저장되지 않으며 Esc를 다시 누르거나 시트를 전환하면 사라집니다.</p>
           <p>자동 저장은 현재 브라우저에서만 작동합니다. 일부 리본 메뉴는 화면 장식입니다.</p>
         </div>}
         {(panel==="rename" || panel==="title") && <input autoFocus name="entry" required maxLength={31} defaultValue={panel==="rename"?target.name:title}/>}

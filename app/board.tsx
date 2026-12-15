@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, type CSSProperties, type KeyboardEvent, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { address, cellAt, columnLabel, COLS, MAX_ROWS, ROWS, STRIDE, valueAt, type Sheet } from "./game";
 import { useGridWindow, type Position } from "./grid-window";
 import { Icon } from "./icons";
@@ -14,32 +14,63 @@ export function display(sheet: Sheet, i: number) {
 }
 
 export type BoardHandle = { focusCell: (n: number) => void };
+export type Scratch = { selected: number; cells: Record<number, string> };
 
-export function Board({ sheet, hidden, lines, view, style, select, move, ref, sheetId, positions }: {
-  sheet: Sheet; hidden: boolean; lines: boolean; view: string; style: TextStyle;
+export function Board({ sheet, scratch, lines, view, style, select, edit, move, ref, sheetId, positions }: {
+  sheet: Sheet; scratch: Scratch | null; lines: boolean; view: string; style: TextStyle;
+  edit: (n: number, text: string) => void;
   select: (n: number) => void; move: (n: number, flag: boolean) => void;
   ref: Ref<BoardHandle>; sheetId: number; positions: RefObject<Map<number, Position>>;
 }) {
   const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const held = useRef(false);
   const stop = () => clearTimeout(press.current);
-  useEffect(() => () => clearTimeout(press.current), []);
-  const current = sheet.selected;
+  const hidden = scratch !== null;
+  useEffect(() => () => clearTimeout(press.current), [hidden]);
+  const current = scratch?.selected ?? sheet.selected;
   const celebrating = !hidden && sheet.status === "won";
   const stride = sheet.endless ? STRIDE : COLS;
   const { area, element, jump } = useGridWindow(!!sheet.endless, sheet.zoom, current, sheetId, positions);
+  const pendingFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    // A distant cell only exists after the virtual grid renders its new window.
+    if (!pendingFocus.current) return;
+    const cell = document.getElementById(pendingFocus.current);
+    if (cell) {
+      pendingFocus.current = null;
+      cell.focus({preventScroll:true});
+    }
+  }, [area]);
   function focusCell(n: number) {
     const id = address(n, stride);
     const cell = document.getElementById(id);
     if (cell) {
+      pendingFocus.current = null;
       cell.scrollIntoView({block:"nearest", inline:"nearest"});
       cell.focus({preventScroll:true});
     } else if (sheet.endless) {
+      pendingFocus.current = id;
       jump.current(n);
-      requestAnimationFrame(() => document.getElementById(id)?.focus({preventScroll:true}));
     }
   }
   useImperativeHandle(ref, () => ({ focusCell }));
+  function navigateInput(event: KeyboardEvent<HTMLInputElement>, n: number) {
+    if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    const step = event.shiftKey ? -1 : 1;
+    const offsets: Record<string, number> = {
+      Enter: step * stride, Tab: step, ArrowUp: -stride, ArrowDown: stride,
+    };
+    // Let the native text cursor move within a non-empty cell.
+    if (!event.currentTarget.value && !event.shiftKey) {
+      if (n % stride > 0) offsets.ArrowLeft = -1;
+      if (n % stride < stride - 1) offsets.ArrowRight = 1;
+    }
+    if (!Object.hasOwn(offsets, event.key)) return;
+    const target = n + offsets[event.key];
+    if (target < 0 || target >= stride * (sheet.endless ? MAX_ROWS : ROWS)) return;
+    event.preventDefault();
+    focusCell(target);
+  }
   function navigate(event: KeyboardEvent, n: number) {
     const x = n % stride;
     const offsets: Record<string, number> = {
@@ -80,10 +111,16 @@ export function Board({ sheet, hidden, lines, view, style, select, move, ref, sh
       {area.css && <div/>}
       {columns.map(x => {
         const n = y*stride+x;
-        const opened = !hidden && cellAt(sheet,n) === "open";
-        const text = hidden ? "" : display(sheet,n);
-        const label = text === "⚑" ? "깃발" : text === "●" ? "지뢰" : text || (opened ? "빈칸" : "닫힘");
         const id = address(n, stride);
+        if (scratch) return <input key={x} id={id} className="cell" role="gridcell" aria-label={id}
+          aria-colindex={x+1} aria-selected={current === n} tabIndex={current === n ? 0 : -1}
+          autoComplete="off" spellCheck={false} value={scratch.cells[n] ?? ""}
+          onFocus={() => { if (current !== n) select(n); }}
+          onChange={e => edit(n,e.target.value)}
+          onKeyDown={e => navigateInput(e,n)}/>;
+        const opened = cellAt(sheet,n) === "open";
+        const text = display(sheet,n);
+        const label = text === "⚑" ? "깃발" : text === "●" ? "지뢰" : text || (opened ? "빈칸" : "닫힘");
         return <button key={x} id={id} role="gridcell" aria-label={id + " " + label}
           aria-colindex={x+1} aria-selected={current === n} tabIndex={current === n ? 0 : -1}
           className={`cell ${opened ? "open" : ""} ${opened && text === "●" ? "hit" : ""}`}
