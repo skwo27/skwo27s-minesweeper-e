@@ -1,6 +1,9 @@
 # 직장인을 위한 위장 지뢰찾기 입니다.
 
-하러가기: skwo27s-minesweeper-e.vercel.app
+하러가기: 
+- skwo27s-minesweeper-e.vercel.app
+- skwo27s-office.vercel.app
+
 
 조작법
 - Esc: 긴급 탈출
