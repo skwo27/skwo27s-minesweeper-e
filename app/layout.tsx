@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "통합 문서1 - nunexcel",
+  title: "통합 문서1 - Office",
   description: "위장 지뢰찾기입니다.",
 };
 
