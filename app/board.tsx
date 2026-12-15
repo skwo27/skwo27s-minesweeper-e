@@ -31,6 +31,35 @@ export function Board({ sheet, scratch, lines, view, style, select, edit, move, 
   const celebrating = !hidden && sheet.status === "won";
   const stride = sheet.endless ? STRIDE : COLS;
   const { area, element, jump } = useGridWindow(!!sheet.endless, sheet.zoom, current, sheetId, positions);
+  useLayoutEffect(() => {
+    if (!celebrating) return;
+    const cells = Array.from(element.current!.querySelectorAll<HTMLElement>(".cell"), cell => ({
+      cell, hue: Math.random() * 360, ticks: 0,
+    }));
+    // One timer, with an independent countdown and color jump for every cell.
+    function shuffle() {
+      for (const item of cells) {
+        if (--item.ticks > 0) continue;
+        item.hue = (item.hue + 75 + Math.random() * 210) % 360;
+        item.cell.style.setProperty("--victory-hue", String(Math.round(item.hue)));
+        item.ticks = 3 + Math.floor(Math.random() * 6);
+      }
+    }
+    shuffle();
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let timer: number | undefined;
+    function syncMotion() {
+      clearInterval(timer);
+      if (!reduced.matches) timer = window.setInterval(shuffle, 50);
+    }
+    syncMotion();
+    reduced.addEventListener("change", syncMotion);
+    return () => {
+      clearInterval(timer);
+      reduced.removeEventListener("change", syncMotion);
+      for (const {cell} of cells) cell.style.removeProperty("--victory-hue");
+    };
+  }, [celebrating, element]);
   const pendingFocus = useRef<string | null>(null);
   useLayoutEffect(() => {
     // A distant cell only exists after the virtual grid renders its new window.
@@ -124,11 +153,6 @@ export function Board({ sheet, scratch, lines, view, style, select, edit, move, 
         return <button key={x} id={id} role="gridcell" aria-label={id + " " + label}
           aria-colindex={x+1} aria-selected={current === n} tabIndex={current === n ? 0 : -1}
           className={`cell ${opened ? "open" : ""} ${opened && text === "●" ? "hit" : ""}`}
-          style={celebrating ? {
-            // Stagger the colors and speed by cell, keeping them stable across renders.
-            animationDelay: `-${(n * 1973 + n * n * 37) % 6000}ms`,
-            animationDuration: `${6000 + (n * 419) % 2400}ms`,
-          } : undefined}
           data-value={text}
           onClick={e => { if (!held.current || !e.detail) move(n,e.shiftKey); }}
           onContextMenu={e => {

@@ -128,21 +128,9 @@ input.cell {
 .cell.hit,.cell.hit:enabled:hover { background:#f5aaa5 }
 .cell[aria-selected=true] { z-index:2; outline:2px solid var(--green); outline-offset:-1px }
 .cell[aria-selected=true]:after { content:""; position:absolute; bottom:-4px; right:-4px; width:7px; height:7px; background:var(--green); border:1px solid white }
-@keyframes victory-colors {
-  0%,100% { background-color:#ffaac8 }
-  14% { background-color:#ffc18c }
-  28% { background-color:#ffeb86 }
-  42% { background-color:#a1efb2 }
-  56% { background-color:#89e9e8 }
-  70% { background-color:#9ecaff }
-  84% { background-color:#d2b2ff }
-}
-[data-won] .cell {
-  animation:victory-colors linear infinite;
+[data-won] .cell, [data-won] .cell:enabled:hover {
+  background:oklch(84% 0.16 var(--victory-hue));
   color:#203149; border-color:#ffffff80
-}
-@media (prefers-reduced-motion:reduce) {
-  [data-won] .cell { animation-play-state:paused }
 }
 .no-lines .cell { border-color:transparent }
 .layout { margin:24px; box-shadow:0 2px 8px #0003 }
