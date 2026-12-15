@@ -5,6 +5,7 @@ import { address, COLS, DEFAULT_DENSITY, indexOfCell, mineCount, newSheet, play,
 import { decodeProgress, MAX_LINK_LENGTH, SHARE_PREFIX } from "./share";
 import { SharePanel } from "./share-panel";
 import { Board, display, type BoardHandle, type Scratch } from "./board";
+import { burstConfetti } from "./confetti";
 import type { Position } from "./grid-window";
 import { NewSheetOptions } from "./new-sheet";
 import { Icon } from "./icons";
@@ -51,6 +52,7 @@ export default function Page() {
   const search = useRef<HTMLInputElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const board = useRef<BoardHandle>(null);
+  const justWon = useRef(false);
   const positions = useRef(new Map<number, Position>());
   const bar = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -169,6 +171,17 @@ export default function Page() {
   function update(patch: Partial<Sheet>) {
     setBook(b => ({...b, sheets:b.sheets.map((s,i) => i === b.active ? {...s,...patch} : s)}));
   }
+  function move(n: number, flag: boolean) {
+    const next = play(sheet,n,flag);
+    justWon.current = sheet.status !== "won" && next.status === "won";
+    update(next);
+  }
+  // Only a winning move fires confetti. Restoring a completed sheet just shows its colors.
+  useEffect(() => {
+    if (!justWon.current) return;
+    justWon.current = false;
+    if (!hidden && sheet.status === "won") return burstConfetti();
+  }, [sheet.id, sheet.status, hidden]);
   function selectCell(n: number) {
     if (scratch) setScratch(s => s && { ...s, selected:n });
     else update({selected:n});
@@ -360,8 +373,7 @@ export default function Page() {
 
     <div className="viewport" key={sheet.id} ref={viewport} onScroll={e => { if (bar.current) bar.current.scrollLeft=e.currentTarget.scrollLeft; }}>
       <Board ref={board} sheetId={sheet.id} positions={positions} sheet={sheet} style={style} scratch={scratch} lines={lines} view={view}
-        select={selectCell} edit={editCell}
-        move={(n,flag) => update(play(sheet,n,flag))}/>
+        select={selectCell} edit={editCell} move={move}/>
     </div>
     <div className="sheets">
       <button title="이전 시트" disabled={!active} onClick={() => switchTo(active-1)}><Icon name="left" size={15}/></button>
