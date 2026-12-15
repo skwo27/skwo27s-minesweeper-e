@@ -1,9 +1,65 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { address, COLS, indexOfCell, MINES, neighbors, newSheet, play, ROWS, cellAt, STRIDE, valueAt } from "../app/game.ts";
+import { address, COLS, indexOfCell, MINES, neighbors, newSheet, play, ROWS, cellAt, STRIDE, valueAt, stepHistory, snapshot, restoreSnapshot } from "../app/game.ts";
+import { encodeProgress, decodeProgress } from "../app/share.ts";
 
 const size = COLS * ROWS;
 const random = () => 0.5;
+const undo = sheet => stepHistory(sheet, "undo");
+const redo = sheet => stepHistory(sheet, "redo");
+
+async function roundTrip(sheet) {
+  const code = await encodeProgress(snapshot(sheet));
+  assert.match(code, /^[A-Za-z0-9_-]+$/);
+  const data = await decodeProgress(code);
+  const restored = restoreSnapshot(data);
+  for (const key of ["zoom", "seconds", "selected", "density", "cells", "values", "endless", "status"]) {
+    assert.deepEqual(restored[key], sheet[key], key);
+  }
+  assert.equal(restored.history, undefined);
+  assert.equal(restored.note, "");
+  assert.ok(!JSON.stringify(data).includes("PRIVATE"));
+  return restored;
+}
+
+test("shared ordinary sheets preserve pre-game flags, clues, timer and outcomes without personal data", async () => {
+  const ready = play(newSheet(4, 17), 1, true);
+  await roundTrip(ready);
+  const started = {...play(ready, 0, false, random), name:"PRIVATE", note:"PRIVATE", zoom:125, seconds:135};
+  const received = await roundTrip(started);
+  const mine = received.values.indexOf(-1);
+  await roundTrip(play(received, mine, false));
+  let completed = play(received, 1, true);
+  for (let i = 0; i < size; i++) {
+    if (completed.cells[i] === "closed" && completed.values[i] >= 0) completed = play(completed, i, false);
+  }
+  assert.equal(completed.status, "won");
+  await roundTrip(completed);
+});
+
+test("infinite share restores distant marks, seed, score and loss", async () => {
+  const base = newSheet(1, 20, true, () => 0);
+  const far = indexOfCell("ZZ4000000", STRIDE);
+  const cells = Array.from({length: 200}, (_, i) => far+i);
+  const safe = cells.find(i => valueAt(base, i) === 0);
+  const mine = cells.find(i => valueAt(base, i) < 0);
+  const opened = play(base, safe, false);
+  const received = await roundTrip(play(opened, far+400, true));
+  await roundTrip(play(received, mine, false));
+});
+
+test("invalid, overlapping, oversized and truncated progress is rejected", async () => {
+  const base = snapshot(newSheet(1, 15, true, random));
+  for (const patch of [{seed:-1}, {density:0}, {version:2}, {selected:-1}, {opened:[]},
+    {opened:[0,0]}, {flags:[0]}, {flags:[Number.MAX_SAFE_INTEGER,1]}, {seconds:1.2}]) {
+    assert.throws(() => restoreSnapshot({...base, ...patch}));
+  }
+  assert.throws(() => restoreSnapshot({...snapshot(newSheet(1)), mines:[0]}));
+  const code = await encodeProgress(base);
+  await assert.rejects(decodeProgress(code.slice(0,-5)));
+  await assert.rejects(decodeProgress("???"));
+  await assert.rejects(encodeProgress("a".repeat(1024*1024)));
+});
 
 test("cell addresses round-trip, including corners", () => {
   for (let i = 0; i < size; i++) assert.equal(indexOfCell(address(i)), i);
@@ -62,6 +118,8 @@ test("chording with correct flags opens all neighboring cells, wrong flags can l
   assert.equal(play(play(partial,safe[0],true),i,false).status,"lost");
   const chord = play(play(partial,mines[0],true),i,false);
   assert.ok(safe.every(n => chord.cells[n] === "open"));
+  assert.deepEqual(undo(chord).cells, play(partial,mines[0],true).cells);
+  assert.deepEqual(redo(undo(chord)).cells, chord.cells);
 });
 
 test("opening all safe cells wins and marks remaining mines", () => {
@@ -71,7 +129,90 @@ test("opening all safe cells wins and marks remaining mines", () => {
   }
   assert.equal(sheet.status, "won");
   assert.equal(sheet.cells.filter(c => c === "flag").length, MINES);
+  const previous = undo(sheet);
+  assert.equal(previous.status, "playing");
+  assert.ok(previous.cells.every(c => c !== "flag"));
+  assert.equal(redo(previous).status, "won");
+  assert.deepEqual(redo(previous).cells, sheet.cells);
   assert.deepEqual(play(sheet, 0, false).cells, sheet.cells);
+});
+
+test("undo and redo restore the first flood, field and timer across saves", () => {
+  const flagged = play(newSheet(1), 1, true);
+  const started = { ...play(flagged, 0, false, random), seconds: 17 };
+  const reset = undo(started);
+  assert.equal(reset.status, "ready");
+  assert.equal(reset.seconds, 0);
+  assert.deepEqual(reset.cells, flagged.cells);
+  assert.deepEqual(reset.values, []);
+  const restored = redo(JSON.parse(JSON.stringify(reset)));
+  assert.equal(restored.status, "playing");
+  assert.equal(restored.seconds, 17);
+  assert.deepEqual(restored.values, started.values);
+  assert.deepEqual(restored.cells, started.cells);
+  const mine = started.values.indexOf(-1);
+  const retry = play(reset, mine, false, random);
+  assert.equal(retry.values[mine], 0);
+  assert.equal(redo(retry), retry);
+});
+
+test("no-op clicks preserve redo, new moves branch, and other edits survive undo", () => {
+  const first = play(newSheet(1), 4, true);
+  const second = play(first, 4, true);
+  const back = undo({ ...second, note:"memo", name:"renamed", zoom:120 });
+  assert.equal(back.name, "renamed");
+  assert.equal(back.note, "memo");
+  assert.equal(back.zoom, 120);
+  assert.deepEqual(back.cells, first.cells);
+  assert.deepEqual(redo(play(back, 4, false)).cells, second.cells);
+  const fresh = play(back, 5, true);
+  assert.equal(redo(fresh), fresh);
+  assert.deepEqual(undo(undo(fresh)).cells, newSheet(1).cells);
+  assert.deepEqual(second.cells, newSheet(1).cells);
+});
+
+test("undoing a loss resumes play and redo reveals the same mine", () => {
+  const board = play(newSheet(1), 0, false, random);
+  const mine = board.values.indexOf(-1);
+  const lost = play(board, mine, false);
+  const back = undo(lost);
+  assert.equal(back.status, "playing");
+  assert.deepEqual(back.cells, board.cells);
+  assert.equal(redo(back).status, "lost");
+  assert.deepEqual(redo(back).cells, lost.cells);
+  assert.equal(play(back, mine, true).cells[mine], "flag");
+});
+
+test("infinite history preserves the initial A1 and restores distant counters", () => {
+  const base = newSheet(2, 15, true, random);
+  assert.equal(undo(base), base);
+  const far = indexOfCell("ZZ4000000", STRIDE);
+  const region = Array.from({length: 200}, (_,i) => far + i);
+  const safe = region.find(i => valueAt(base, i) === 0);
+  const mine = region.find(i => valueAt(base, i) < 0);
+  assert.ok(safe && mine);
+  const flagged = play(base, far + 500, true);
+  const opened = play(flagged, safe, false);
+  const lost = play(opened, mine, false);
+  assert.equal(lost.status, "lost");
+  const back = undo(undo(undo(lost)));
+  assert.deepEqual(back.endless, base.endless);
+  assert.equal(undo(back), back);
+  const restored = redo(redo(JSON.parse(JSON.stringify(back))));
+  assert.deepEqual(restored.endless, opened.endless);
+  assert.deepEqual(redo(restored).endless, lost.endless);
+  assert.equal(redo(restored).status, "lost");
+});
+
+test("history is capped at the last 100 real moves", () => {
+  let sheet = newSheet(1);
+  for (let i = 0; i < 105; i++) sheet = play(sheet, i, true);
+  for (let i = 0; i < 100; i++) sheet = undo(sheet);
+  assert.equal(undo(sheet), sheet);
+  assert.equal(sheet.cells.filter(c => c === "flag").length, 5);
+  for (let i = 0; i < 100; i++) sheet = redo(sheet);
+  assert.equal(redo(sheet), sheet);
+  assert.equal(sheet.cells.filter(c => c === "flag").length, 105);
 });
 
 test("finite sheets use the selected mine density", () => {

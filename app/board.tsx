@@ -25,6 +25,7 @@ export function Board({ sheet, hidden, lines, view, style, select, move, ref, sh
   const stop = () => clearTimeout(press.current);
   useEffect(() => () => clearTimeout(press.current), []);
   const current = sheet.selected;
+  const celebrating = !hidden && sheet.status === "won";
   const stride = sheet.endless ? STRIDE : COLS;
   const { area, element, jump } = useGridWindow(!!sheet.endless, sheet.zoom, current, sheetId, positions);
   function focusCell(n: number) {
@@ -66,7 +67,7 @@ export function Board({ sheet, hidden, lines, view, style, select, move, ref, sh
   const columns = Array.from({length: area.cols}, (_, i) => area.x + i);
   const rows = Array.from({length: area.rows}, (_, i) => area.y + i);
   return <div ref={element} className={`board ${lines ? "" : "no-lines"} ${view} ${sheet.endless ? "endless" : ""}`}
-    style={css} role="grid" aria-label={sheet.name}>
+    style={css} role="grid" aria-label={sheet.name} data-won={celebrating || undefined}>
     <div className="head corner"/>
     {area.css && <div/>}
     {columns.map(x =>
@@ -86,6 +87,11 @@ export function Board({ sheet, hidden, lines, view, style, select, move, ref, sh
         return <button key={x} id={id} role="gridcell" aria-label={id + " " + label}
           aria-colindex={x+1} aria-selected={current === n} tabIndex={current === n ? 0 : -1}
           className={`cell ${opened ? "open" : ""} ${opened && text === "●" ? "hit" : ""}`}
+          style={celebrating ? {
+            // Stagger the colors and speed by cell, keeping them stable across renders.
+            animationDelay: `-${(n * 1973 + n * n * 37) % 6000}ms`,
+            animationDuration: `${6000 + (n * 419) % 2400}ms`,
+          } : undefined}
           data-value={text}
           onClick={e => { if (!held.current || !e.detail) move(n,e.shiftKey); }}
           onContextMenu={e => {

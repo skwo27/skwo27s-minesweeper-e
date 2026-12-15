@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { address, COLS, DEFAULT_DENSITY, indexOfCell, mineCount, newSheet, play, STRIDE, type Sheet } from "./game";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { address, COLS, DEFAULT_DENSITY, indexOfCell, mineCount, newSheet, play, restoreSnapshot, stepHistory, STRIDE, type Sheet } from "./game";
+import { decodeProgress, MAX_LINK_LENGTH, SHARE_PREFIX } from "./share";
+import { SharePanel } from "./share-panel";
 import { Board, display, type BoardHandle } from "./board";
 import type { Position } from "./grid-window";
 import { NewSheetOptions } from "./new-sheet";
@@ -20,6 +22,13 @@ const pad = (n: number) => String(n).padStart(2,"0");
 
 function save(book: Book, auto: boolean) {
   localStorage.setItem(storageKey, JSON.stringify({book,auto}));
+}
+
+function appendSheet(book: Book, fresh: Sheet): Book {
+  let id = book.sheets[book.sheets.length - 1].id + 1;
+  while (book.sheets.some(s => s.name.toLowerCase() === "sheet"+id)) id++;
+  const sheet = { ...fresh, id, name: "Sheet" + id };
+  return { ...book, sheets: [...book.sheets, sheet], active: book.sheets.length };
 }
 
 export default function Page() {
@@ -53,6 +62,8 @@ export default function Page() {
   const selectedAddress = address(sheet.selected, stride);
   const seconds = sheet.seconds;
   const over = sheet.status === "won" || sheet.status === "lost";
+  const canUndo = !hidden && !!sheet.history?.cursor;
+  const canRedo = !hidden && !!sheet.history && sheet.history.cursor < sheet.history.moves.length;
 
   useEffect(() => {
     const restore = () => {
@@ -80,6 +91,40 @@ export default function Page() {
     try { save(book, true); }
     catch { queueMicrotask(() => setMessage("브라우저에 저장할 수 없습니다.")); }
   }, [book, auto, loaded]);
+
+  const importSheet = useCallback((shared: Sheet) => {
+    setBook(b => appendSheet(b, shared));
+    setPanel("");
+    setHidden(false);
+    setMessage("공유받은 게임을 새 시트에서 열었습니다.");
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    let request = 0;
+    async function readLink() {
+      const id = ++request;
+      const hash = location.hash;
+      if (!hash.startsWith(SHARE_PREFIX)) return;
+      try {
+        if (hash.length > MAX_LINK_LENGTH) throw new Error();
+        const game = await decodeProgress(hash.slice(SHARE_PREFIX.length));
+        if (id !== request || location.hash !== hash) return;
+        const shared = restoreSnapshot(game);
+        // Refresh should reopen the saved workbook without importing another copy.
+        window.history.replaceState(window.history.state, "", location.pathname + location.search);
+        importSheet(shared);
+      } catch {
+        if (id === request) setMessage("공유 링크가 잘못되었거나 잘렸습니다.");
+      }
+    }
+    void readLink();
+    window.addEventListener("hashchange", readLink);
+    return () => {
+      request++;
+      window.removeEventListener("hashchange", readLink);
+    };
+  }, [loaded, importSheet]);
 
   useEffect(() => { document.title = title + " - Office"; }, [title]);
   useEffect(() => {
@@ -121,6 +166,12 @@ export default function Page() {
   function update(patch: Partial<Sheet>) {
     setBook(b => ({...b, sheets:b.sheets.map((s,i) => i === b.active ? {...s,...patch} : s)}));
   }
+  function changeHistory(direction: "undo" | "redo") {
+    if (direction === "undo" ? !canUndo : !canRedo) return;
+    const next = stepHistory(sheet, direction);
+    update(next);
+    board.current?.focusCell(next.selected);
+  }
   function switchTo(index: number) {
     setBook(b => ({...b, active:index}));
     setPanel("");
@@ -130,10 +181,8 @@ export default function Page() {
     startSheet(DEFAULT_DENSITY, false);
   }
   function startSheet(density: number, infinite: boolean) {
-    let id = sheets[sheets.length - 1].id + 1;
-    while (sheets.some(s => s.name.toLowerCase() === "sheet"+id)) id++;
-    const fresh = newSheet(id, density, infinite);
-    setBook(b => ({...b,sheets:[...b.sheets,fresh],active:b.sheets.length}));
+    const fresh = newSheet(0, density, infinite);
+    setBook(b => appendSheet(b, fresh));
     setPanel("");
     setHidden(false);
   }
@@ -190,6 +239,14 @@ export default function Page() {
   useEffect(() => {
     function shortcuts(e: KeyboardEvent) {
       if (dialog.current?.open) return;
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === "z" || key === "y")) {
+        if (e.isComposing || (e.target instanceof HTMLElement &&
+          (e.target.matches("input, textarea, select") || e.target.isContentEditable))) return;
+        e.preventDefault();
+        changeHistory(key === "y" || e.shiftKey ? "redo" : "undo");
+        return;
+      }
       if (e.key === "Escape") {
         if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
         else setHidden(h => !h);
@@ -205,6 +262,7 @@ export default function Page() {
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (panel === "share") return;
     const form = new FormData(e.currentTarget);
     if (panel === "setup") {
       const density = Number(form.get("density"));
@@ -233,7 +291,9 @@ export default function Page() {
         try { save(book,!auto); setAuto(!auto); } catch { setMessage("저장할 수 없습니다."); }
       }}>자동 저장 <span>{auto ? "켬" : "끔"}</span></button>
       <button className="quick" title="저장 (Ctrl+S)" onClick={manualSave}><Icon name="save" size={20}/></button>
-      <div className="history"><button disabled><Icon name="undo"/>{drop}</button><button disabled><Icon name="redo"/>{drop}</button>
+      <div className="history">
+        <button aria-label="실행 취소" title="실행 취소 (Ctrl+Z)" disabled={!canUndo} onClick={() => changeHistory("undo")}><Icon name="undo"/></button>
+        <button aria-label="다시 실행" title="다시 실행 (Ctrl+Y 또는 Ctrl+Shift+Z)" disabled={!canRedo} onClick={() => changeHistory("redo")}><Icon name="redo"/></button>
         <button onClick={() => open("file")} title="빠른 실행 도구 모음">{drop}</button></div>
       <button className="title" onClick={() => open("title")}><span>{title} - Office</span>{drop}</button>
       <label className="search"><Icon name="find" size={19}/>
@@ -349,14 +409,15 @@ export default function Page() {
           <p>{sheet.endless ? "A1에서 시작해 아래와 오른쪽으로 스크롤하세요. 지뢰를 밟을 때까지 열린 안전한 셀 수가 점수입니다." :
             `지뢰 ${mineCount(sheet.density)}개를 피해 안전한 셀을 모두 여세요. 첫 클릭과 그 주변은 안전합니다.`} 숫자는 주변 8칸에 있는 지뢰 개수입니다.</p>
           <p>클릭 또는 Enter로 열기<br/>우클릭, 길게 누르기 또는 F로 깃발 표시<br/>깃발 수가 맞으면 숫자를 눌러 주변 열기</p>
+          <p>Ctrl+Z로 셀 열기와 깃발 표시를 취소하고 Ctrl+Y 또는 Ctrl+Shift+Z로 다시 실행합니다. 시트마다 최근 100단계까지 기록합니다.</p>
           <p>도움말 → 새 시트에서 모드와 난이도를 선택하세요. +는 중급 일반 시트를 바로 만듭니다. 시트 탭으로 게임을 전환하고 Esc로 내용을 숨기거나 다시 표시합니다.</p>
           <p>자동 저장은 현재 브라우저에서만 작동합니다. 일부 리본 메뉴는 화면 장식입니다.</p>
         </div>}
         {(panel==="rename" || panel==="title") && <input autoFocus name="entry" required maxLength={31} defaultValue={panel==="rename"?target.name:title}/>}
         {panel==="note" && <textarea autoFocus placeholder="이 시트에 메모 추가" name="entry" defaultValue={sheet.note}/>}
         {panel==="zoom" && <input autoFocus name="entry" type="number" min={50} max={200} required defaultValue={sheet.zoom}/>}
-        {panel==="share" && <><p>진행 상황과 메모를 제외한 새 통합 문서 링크를 공유합니다.</p>
-          <button className="confirm" type="button" onClick={() => copy(location.origin)}>링크 복사</button></>}
+        {panel==="share" && <SharePanel sheet={sheet} importSheet={importSheet}
+          onCopied={() => { setMessage("진행 상황 링크를 복사했습니다."); setPanel(""); }}/>}
         {error && <span role="alert">{error}</span>}
         {["rename","title","note","zoom","help"].includes(panel) && <button className="confirm">확인</button>}
       </form>
